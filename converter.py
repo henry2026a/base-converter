@@ -1,0 +1,49 @@
+"""生成可逐步播放的进制转换记录，不依赖界面库。"""
+
+from dataclasses import dataclass
+
+DIGITS = "0123456789ABCDEF"
+BASES = (2, 8, 10, 16)
+MAX_DIGITS = 32
+
+
+@dataclass(frozen=True)
+class Step:
+    phase: str
+    expression: str
+    explanation: str
+
+
+@dataclass(frozen=True)
+class Conversion:
+    source: str
+    source_base: int
+    target_base: int
+    result: str
+    steps: tuple[Step, ...]
+
+
+def convert(raw: str, source_base: int, target_base: int) -> Conversion:
+    """校验输入，并生成由位权展开、除基取余组成的教学步骤。"""
+    if source_base not in BASES or target_base not in BASES:
+        raise ValueError("请选择二、八、十或十六进制。")
+
+    original = raw.strip()
+    if not original:
+        raise ValueError("请输入一个非负整数。")
+    if len(original) > MAX_DIGITS:
+        raise ValueError(f"最多输入 {MAX_DIGITS} 位数字（包括前导零）。")
+
+    valid = DIGITS[:source_base]
+    for position, ch in enumerate(original, 1):
+        if ch not in valid and ch not in valid.lower():
+            raise ValueError(
+                f"第 {position} 位字符 {ch!r} 不适用于 {source_base} 进制；允许：{valid}。"
+            )
+    source = original.upper()
+    if source_base == target_base:
+        result = source.lstrip("0") or "0"
+        steps = (Step("同进制", result, "源进制与目标进制相同，无需换算，只统一字母大小写并去掉多余的前导零。"),)
+        return Conversion(source, source_base, target_base, result, steps)
+
+    raise NotImplementedError("位权展开与除基取余步骤将在后续提交中实现。")
