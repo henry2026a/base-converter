@@ -46,4 +46,29 @@ def convert(raw: str, source_base: int, target_base: int) -> Conversion:
         steps = (Step("同进制", result, "源进制与目标进制相同，无需换算，只统一字母大小写并去掉多余的前导零。"),)
         return Conversion(source, source_base, target_base, result, steps)
 
-    raise NotImplementedError("位权展开与除基取余步骤将在后续提交中实现。")
+    steps: list[Step] = []
+    if source_base == 10:
+        value = int(source)
+        steps.append(Step("确认十进制", f"十进制数值 = {value}", "输入已经是十进制，可以直接用目标进制的基数做除法。"))
+    else:
+        value = 0
+        for index, ch in enumerate(source):
+            exponent = len(source) - 1 - index
+            digit = DIGITS.index(ch)
+            weight = source_base ** exponent
+            term = digit * weight
+            previous = value
+            value += term
+            symbol = ch if digit < 10 else f"{ch}（{digit}）"
+            steps.append(Step(
+                "位权展开",
+                f"{symbol} × {source_base}^{exponent} = {term}",
+                f"从左到右第 {index + 1} 位，右边有 {exponent} 位，所以指数是 {exponent}。"
+                f"\n把本项加到累计值：{previous} + {term} = {value}。",
+            ))
+        steps.append(Step("位权求和", f"十进制数值 = {value}", "所有数位对应的位权项已经累加完毕，得到十进制数。"))
+
+    if target_base == 10:
+        return Conversion(source, source_base, target_base, str(value), tuple(steps))
+
+    raise NotImplementedError("除基取余步骤将在后续提交中实现。")
