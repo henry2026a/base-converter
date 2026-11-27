@@ -1,6 +1,7 @@
 """生成可逐步播放的进制转换记录，不依赖界面库。"""
 
 from dataclasses import dataclass
+from textwrap import wrap
 
 DIGITS = "0123456789ABCDEF"
 BASES = (2, 8, 10, 16)
@@ -71,4 +72,30 @@ def convert(raw: str, source_base: int, target_base: int) -> Conversion:
     if target_base == 10:
         return Conversion(source, source_base, target_base, str(value), tuple(steps))
 
-    raise NotImplementedError("除基取余步骤将在后续提交中实现。")
+    # 第一轮余数对应最低位；商变为 0 时，所有数位均已取出。
+    remaining = value
+    remainders: list[str] = []
+    while True:
+        quotient, remainder = divmod(remaining, target_base)
+        symbol = DIGITS[remainder]
+        remainders.append(symbol)
+        hint = "商为 0，停止除法。" if quotient == 0 else "下一轮用本轮的商继续除。"
+        mapping = f"（目标进制符号 {symbol}）" if remainder >= 10 else ""
+        steps.append(Step(
+            "除基取余",
+            f"{remaining} ÷ {target_base} = {quotient} 余 {remainder}{mapping}",
+            f"第 {len(remainders)} 轮取出的余数 {symbol} 对应从右数第 {len(remainders)} 位。{hint}",
+        ))
+        if quotient == 0:
+            break
+        remaining = quotient
+
+    result = "".join(reversed(remainders))
+    # 长结果按固定宽度在详情中换行，保留可读的从高位到低位顺序。
+    result_lines = "\n".join(wrap(result, width=48))
+    steps.append(Step(
+        "倒序读余数",
+        "从最后一轮的余数读到第一轮",
+        "第一轮取出的是最低位，最后一轮取出的是最高位。倒序拼接得到：\n" + result_lines,
+    ))
+    return Conversion(source, source_base, target_base, result, tuple(steps))
