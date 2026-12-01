@@ -21,8 +21,6 @@ LABEL_TO_BASE = {name: base for base, name in BASE_LABELS.items()}
 
 
 class ConverterApp:
-    """Tkinter 主窗口骨架；本轮先完成布局与主题，交互逻辑随后接入。"""
-
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         root.title("进制转换步骤演示器")
@@ -34,13 +32,17 @@ class ConverterApp:
         self.source = tk.StringVar(value=BASE_LABELS[10])
         self.target = tk.StringVar(value=BASE_LABELS[2])
         self.result = tk.StringVar()
-        self.result_caption = tk.StringVar()
-        self.notice = tk.StringVar(value="界面布局已完成，演示逻辑开发中。")
-        self.progress = tk.StringVar(value="未开始")
-        self.phase = tk.StringVar(value="准备")
+        self.notice = tk.StringVar()
+        self.progress = tk.StringVar()
+        self.phase = tk.StringVar()
         self.table_font = font.Font(root=root, family=FONT, size=10)
+        self.result_caption = tk.StringVar()
         self._configure_style()
         self._build()
+        self._clear()
+        for variable in (self.raw, self.source, self.target):
+            variable.trace_add("write", self._on_input_changed)
+        root.bind("<Return>", lambda _: self.start())
         self.entry.focus_set()
 
     def _configure_style(self) -> None:
@@ -140,13 +142,7 @@ class ConverterApp:
         ):
             self.tree.heading(col, text=title, anchor=align)
             self.tree.column(col, width=width, minwidth=width, stretch=stretch, anchor=align)
-        # Tk 的列宽可随公式增长，并用水平滚动条查看极长的准确算式。
         self.tree.grid(row=0, column=0, sticky="nsew")
-        sy = ttk.Scrollbar(table, orient="vertical", command=self.tree.yview)
-        sx = ttk.Scrollbar(table, orient="horizontal", command=self.tree.xview)
-        sy.grid(row=0, column=1, sticky="ns")
-        sx.grid(row=1, column=0, sticky="ew")
-        self.tree.configure(yscrollcommand=sy.set, xscrollcommand=sx.set)
         self.tree.tag_configure("active", background=TEAL_LIGHT, foreground=TEAL)
 
         heading = tk.Frame(right, bg=WHITE)
@@ -169,36 +165,108 @@ class ConverterApp:
         detail = tk.Frame(right, bg=WHITE)
         detail.pack(fill="both", expand=True)
         self._label(detail, textvariable=self.phase, color=TEAL, bold=True).pack(fill="x")
-        # 详情可滚动：长数值或较小的窗口也不会裁掉说明或结果区。
         detail_text = tk.Text(detail, height=3, width=1, wrap="char", bg=WHITE, fg=INK, relief="flat",
                               borderwidth=0, highlightthickness=0, font=(FONT, 10), padx=0, pady=4)
-        detail_scroll = ttk.Scrollbar(detail, orient="vertical", command=detail_text.yview)
-        detail_scroll.pack(side="right", fill="y")
-        detail_text.pack(side="left", fill="both", expand=True)
-        detail_text.configure(yscrollcommand=detail_scroll.set, state="disabled")
+        detail_text.pack(fill="both", expand=True)
+        detail_text.configure(state="disabled")
         detail_text.tag_configure("formula", font=(FONT, 12, "bold"), spacing3=6)
         detail_text.tag_configure("explanation", foreground=MUTED, spacing1=2)
         self.detail_text = detail_text
 
+    def _set_detail(self, formula: str, explanation: str) -> None:
+        self.detail_text.configure(state="normal")
+        self.detail_text.delete("1.0", "end")
+        self.detail_text.insert("end", formula + "\n", "formula")
+        self.detail_text.insert("end", explanation, "explanation")
+        self.detail_text.configure(state="disabled")
+        self.detail_text.yview_moveto(0)
+
+    def _set_notice(self, text: str, *, error: bool = False) -> None:
+        self.notice.set(text)
+        self.notice_label.configure(fg=ERROR if error else MUTED)
+
+    def _show_result(self, value: str | None = None, target_base: int | None = None) -> None:
+        self.result_caption.set("转换结果" if value is None else f"转换结果  /  {BASE_LABELS[target_base]}")
+        self.result.set("" if value is None else value)
+        self.copy_button.configure(state="disabled" if value is None else "normal")
+
+    def _clear(self) -> None:
+        self.conversion = None
+        self.index = 0
+        self.tree.delete(*self.tree.get_children())
+        self.tree.column("calculation", width=272, minwidth=272)
+        self.tree.xview_moveto(0)
+        self.progress.set("未开始")
+        self.bar.configure(maximum=1, value=0)
+        self.phase.set("准备")
+        self._set_detail("等待输入", "输入数值、选择源进制和目标进制，然后点击「开始演示」。也可以先试试上方的示例。")
+        self._set_notice("每次点击「下一步」，展开一条计算记录。")
+        self._show_result()
+        self.prev_button.configure(state="disabled")
+        self.next_button.configure(state="disabled")
+
+    def _on_input_changed(self, *_args) -> None:
+        if self.conversion is not None:
+            self._clear()
+
     def load_example(self, raw: str, source: int, target: int) -> None:
-        """示例按钮将在下一步接入完整转换流程。"""
-        self.notice.set("示例演示将在下一步实现。")
+        self.raw.set(raw)
+        self.source.set(BASE_LABELS[source])
+        self.target.set(BASE_LABELS[target])
+        self.start()
 
     def start(self) -> None:
-        """开始演示。"""
-        self.notice.set("转换逻辑将在下一步接入。")
+        self._clear()
+        try:
+            self.conversion = convert(self.raw.get(), LABEL_TO_BASE[self.source.get()], LABEL_TO_BASE[self.target.get()])
+        except ValueError as exc:
+            self._set_notice(str(exc), error=True)
+            self.entry.focus_set()
+            return
+        self._render()
 
     def move(self, offset: int) -> None:
-        """逐步前进或后退。"""
+        if self.conversion is None:
+            return
+        next_index = self.index + offset
+        if 0 <= next_index < len(self.conversion.steps):
+            self.index = next_index
+            self._render()
+
+    def _render(self) -> None:
+        conversion = self.conversion
+        if conversion is None:
+            return
+        total = len(conversion.steps)
+        current = conversion.steps[self.index]
+        completed = self.index == total - 1
+        self.progress.set(f"{self.index + 1} / {total}")
+        self.bar.configure(maximum=total, value=self.index + 1)
+        self.phase.set(current.phase)
+        self._set_detail(current.expression, current.explanation)
+        self.tree.delete(*self.tree.get_children())
+        row = ""
+        for index, step in enumerate(conversion.steps[: self.index + 1]):
+            row = self.tree.insert("", "end", values=(f"{index + 1:02}", step.phase, step.expression),
+                                   tags=("active",) if index == self.index else ())
+        self.tree.see(row)
+        self.tree.xview_moveto(0)
+        self.prev_button.configure(state="normal" if self.index else "disabled")
+        self.next_button.configure(state="disabled" if completed else "normal")
+        self._show_result(conversion.result, conversion.target_base)
+        self._set_notice("转换完成，可以复制结果或回看步骤。" if completed else "继续查看下一步，或回看已演示的步骤。")
 
     def copy_result(self) -> None:
-        """复制结果。"""
-        self.root.clipboard_clear()
-        self.root.clipboard_append(self.result.get())
+        if self.result.get():
+            self.root.clipboard_clear()
+            self.root.clipboard_append(self.result.get())
+            self._set_notice("转换结果已复制。")
 
     def reset(self) -> None:
-        """重置输入。"""
         self.raw.set("")
+        self.source.set(BASE_LABELS[10])
+        self.target.set(BASE_LABELS[2])
+        self._clear()
         self.entry.focus_set()
 
 
