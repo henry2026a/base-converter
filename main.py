@@ -24,7 +24,11 @@ class ConverterApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         root.title("进制转换步骤演示器")
-        root.geometry("1060x748")
+        # 在较小的屏幕上收缩初始窗口，避免遮住课堂演示按钮。
+        width = min(1060, root.winfo_screenwidth() - 50)
+        height = min(748, root.winfo_screenheight() - 92)
+        root.geometry(f"{width}x{height}")
+        root.minsize(750, 600)
         root.configure(bg=BG)
         self.conversion: Conversion | None = None
         self.index = 0
@@ -142,7 +146,13 @@ class ConverterApp:
         ):
             self.tree.heading(col, text=title, anchor=align)
             self.tree.column(col, width=width, minwidth=width, stretch=stretch, anchor=align)
+        # Tk 的列宽可随公式增长，并用水平滚动条查看极长的准确算式。
         self.tree.grid(row=0, column=0, sticky="nsew")
+        sy = ttk.Scrollbar(table, orient="vertical", command=self.tree.yview)
+        sx = ttk.Scrollbar(table, orient="horizontal", command=self.tree.xview)
+        sy.grid(row=0, column=1, sticky="ns")
+        sx.grid(row=1, column=0, sticky="ew")
+        self.tree.configure(yscrollcommand=sy.set, xscrollcommand=sx.set)
         self.tree.tag_configure("active", background=TEAL_LIGHT, foreground=TEAL)
 
         heading = tk.Frame(right, bg=WHITE)
@@ -165,10 +175,13 @@ class ConverterApp:
         detail = tk.Frame(right, bg=WHITE)
         detail.pack(fill="both", expand=True)
         self._label(detail, textvariable=self.phase, color=TEAL, bold=True).pack(fill="x")
+        # 详情可滚动：长数值或较小的窗口也不会裁掉说明或结果区。
         detail_text = tk.Text(detail, height=3, width=1, wrap="char", bg=WHITE, fg=INK, relief="flat",
                               borderwidth=0, highlightthickness=0, font=(FONT, 10), padx=0, pady=4)
-        detail_text.pack(fill="both", expand=True)
-        detail_text.configure(state="disabled")
+        detail_scroll = ttk.Scrollbar(detail, orient="vertical", command=detail_text.yview)
+        detail_scroll.pack(side="right", fill="y")
+        detail_text.pack(side="left", fill="both", expand=True)
+        detail_text.configure(yscrollcommand=detail_scroll.set, state="disabled")
         detail_text.tag_configure("formula", font=(FONT, 12, "bold"), spacing3=6)
         detail_text.tag_configure("explanation", foreground=MUTED, spacing1=2)
         self.detail_text = detail_text
@@ -246,9 +259,14 @@ class ConverterApp:
         self._set_detail(current.expression, current.explanation)
         self.tree.delete(*self.tree.get_children())
         row = ""
+        max_width = 0
         for index, step in enumerate(conversion.steps[: self.index + 1]):
             row = self.tree.insert("", "end", values=(f"{index + 1:02}", step.phase, step.expression),
                                    tags=("active",) if index == self.index else ())
+            max_width = max(max_width, self.table_font.measure(step.expression))
+        col_min = max(272, max_width + 12)
+        col_width = max(col_min, self.tree.winfo_width() - 157)
+        self.tree.column("calculation", width=col_width, minwidth=col_min)
         self.tree.see(row)
         self.tree.xview_moveto(0)
         self.prev_button.configure(state="normal" if self.index else "disabled")
