@@ -1,9 +1,11 @@
-"""核心转换测试。"""
+"""核心转换测试和界面冒烟测试（后者需要可用的桌面会话）。"""
 
+import tkinter as tk
 import unittest
 from itertools import product
 
 from converter import BASES, MAX_DIGITS, convert
+from main import BASE_LABELS, ConverterApp
 
 
 class ConversionTests(unittest.TestCase):
@@ -64,6 +66,54 @@ class ConversionTests(unittest.TestCase):
         conversion = convert("F" * MAX_DIGITS, 16, 2)
         self.assertEqual(conversion.result, "1" * (4 * MAX_DIGITS))
         self.assertEqual(len(conversion.steps), 5 * MAX_DIGITS + 2)
+
+
+class InterfaceTests(unittest.TestCase):
+    def setUp(self):
+        try:
+            self.root = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(f"无法打开桌面窗口：{exc}")
+        self.addCleanup(self.root.destroy)
+        self.root.withdraw()
+        self.app = ConverterApp(self.root)
+        self.root.update()
+
+    def test_next_previous_copy_and_reset(self):
+        app = self.app
+        app.load_example("45", 10, 2)
+        self.assertEqual(app.progress.get(), "1 / 8")
+        self.assertEqual(len(app.tree.get_children()), 1)
+        self.assertTrue(app.prev_button.instate(("disabled",)))
+        self.assertEqual(app.result.get(), "")
+        for _ in range(7):
+            app.next_button.invoke()
+        self.assertEqual(len(app.tree.get_children()), 8)
+        self.assertEqual(app.result.get(), "101101")
+        self.assertTrue(app.next_button.instate(("disabled",)))
+        app.copy_button.invoke()
+        self.assertEqual(self.root.clipboard_get(), "101101")
+        app.prev_button.invoke()
+        self.assertEqual(app.result.get(), "")
+        self.assertEqual(len(app.tree.get_children()), 7)
+        app.reset()
+        self.assertEqual(app.progress.get(), "未开始")
+        self.assertFalse(app.tree.get_children())
+        self.assertEqual(app.raw.get(), "")
+
+    def test_invalid_input_and_base_change_clear_stale_steps(self):
+        app = self.app
+        app.load_example("2D", 16, 10)
+        self.assertIsNotNone(app.conversion)
+        app.source.set(BASE_LABELS[2])
+        self.assertIsNone(app.conversion)
+        self.assertFalse(app.tree.get_children())
+        app.start()
+        self.assertIn("第 1 位", app.notice.get())
+        self.assertTrue(app.next_button.instate(("disabled",)))
+        app.raw.set("101")
+        app.start()
+        self.assertEqual(app.progress.get(), "1 / 4")
 
 
 if __name__ == "__main__":

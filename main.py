@@ -219,7 +219,7 @@ class ConverterApp:
         self.next_button.configure(state="disabled")
 
     def _on_input_changed(self, *_args) -> None:
-        if self.conversion is not None:
+        if self.conversion is not None or self.notice_label.cget("fg") == ERROR:
             self._clear()
 
     def load_example(self, raw: str, source: int, target: int) -> None:
@@ -271,7 +271,10 @@ class ConverterApp:
         self.tree.xview_moveto(0)
         self.prev_button.configure(state="normal" if self.index else "disabled")
         self.next_button.configure(state="disabled" if completed else "normal")
-        self._show_result(conversion.result, conversion.target_base)
+        if completed:
+            self._show_result(conversion.result, conversion.target_base)
+        else:
+            self._show_result()
         self._set_notice("转换完成，可以复制结果或回看步骤。" if completed else "继续查看下一步，或回看已演示的步骤。")
 
     def copy_result(self) -> None:
