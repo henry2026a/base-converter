@@ -6,7 +6,7 @@
 | --- | --- |
 | 记录目的 | 展示 Vibe Coding 中“意图表达 → AI 生成 → 人工验证与修正”的完整过程 |
 | 使用方式 | 对话式 AI 编程助手 + 本地 Python 运行 / unittest 反馈 |
-| 记录数量 | 3 次代表性对话（前 2 次已整理，第 3 次整理中） |
+| 记录数量 | 3 次代表性对话 |
 | 整理日期 | 2026-12-09 |
 | 对应模型 | 以成员实际使用的对话模型为准（项目不绑定特定模型） |
 
@@ -238,3 +238,155 @@ AI 对 0 输入的解释要点：
 ```
 
 **形成的文件**：`converter.py` 中完整的 `convert()`；`test_converter.py` 的核心算法测试。
+
+---
+
+## 对话 3：Tkinter 界面与 Vibe Debug
+
+### 3.1 提示词（Prompt）
+
+**角色设定**：你是一名资深 Tkinter GUI 开发者。
+
+**任务**：在已有 `ConverterApp` 类上完善交互，不要改动 `convert()` 的函数签名和返回类型。
+
+**界面要求**：
+
+1. 窗口初始约 `1060×748`，小屏幕时按可用屏幕尺寸收缩，最小 `750×600`。
+2. 顶部放输入框、源进制/目标进制下拉框、开始按钮和三个示例按钮。
+3. 主体左侧是计算记录表格，右侧是当前步骤详情和结果区。
+4. 底部固定放重置、上一步、下一步，提示文字可以自动换行。
+5. 点击“下一步”后才展开下一条记录；未到末步不显示结果、复制按钮禁用。
+6. 到末步后显示结果并允许复制；点“上一步”要重新隐藏结果，防止抄答案。
+7. 修改输入框或任一下拉框时，自动清空旧转换，避免步骤与当前输入不一致。
+8. 长算式要有水平滚动，详情文字与结果区不能被长内容挤出窗口。
+
+**追加调试信息**：
+
+- 早先草稿在演示第一步时就显示了结果，界面测试 `test_next_previous_copy_and_reset` 在“第一步结果应为空”处失败。
+- 把数值从 `2D` 改成 `2E` 后，旧步骤仍然留着，点击复制会复制旧结果。
+- 输入 32 位十六进制并转二进制时，算式列宽超过窗口，需要横向滚动。
+
+请给出状态管理方案、关键回调代码和排查顺序；保留现有对象的命名习惯。
+
+### 3.2 AI 原始输出（核心内容）
+
+> AI 给出的关键状态管理与渲染代码（节选；省略纯布局代码）：
+
+```python
+class ConverterApp:
+    def __init__(self, root: tk.Tk) -> None:
+        self.root = root
+        self.conversion: Conversion | None = None
+        self.index = 0
+        self.raw = tk.StringVar()
+        self.source = tk.StringVar(value=BASE_LABELS[10])
+        self.target = tk.StringVar(value=BASE_LABELS[2])
+        self.result = tk.StringVar()
+        # 任何输入发生变化都清空旧转换
+        for variable in (self.raw, self.source, self.target):
+            variable.trace_add("write", self._on_input_changed)
+        root.bind("<Return>", lambda _: self.start())
+
+    def _clear(self) -> None:
+        self.conversion = None
+        self.index = 0
+        self.tree.delete(*self.tree.get_children())
+        self.tree.xview_moveto(0)
+        self._set_detail("等待输入", "输入数值、选择源进制和目标进制，然后点击「开始演示」。")
+        self._show_result()
+        self.prev_button.configure(state="disabled")
+        self.next_button.configure(state="disabled")
+
+    def _on_input_changed(self, *_args) -> None:
+        if self.conversion is not None:
+            self._clear()
+
+    def _render(self) -> None:
+        conversion = self.conversion
+        if conversion is None:
+            return
+        total = len(conversion.steps)
+        current = conversion.steps[self.index]
+        completed = self.index == total - 1
+        self.progress.set(f"{self.index + 1} / {total}")
+        self._set_detail(current.expression, current.explanation)
+        self.tree.delete(*self.tree.get_children())
+        for i, step in enumerate(conversion.steps[: self.index + 1]):
+            self.tree.insert("", "end", values=(f"{i + 1:02}", step.phase, step.expression),
+                             tags=("active",) if i == self.index else ())
+        self.prev_button.configure(state="normal" if self.index else "disabled")
+        self.next_button.configure(state="disabled" if completed else "normal")
+        if completed:
+            self._show_result(conversion.result, conversion.target_base)
+        else:
+            self._show_result()
+
+    def copy_result(self) -> None:
+        if self.result.get():
+            self.root.clipboard_clear()
+            self.root.clipboard_append(self.result.get())
+```
+
+AI 给出的调试顺序：
+
+1. 先核对状态源：`conversion` 是否为空、`index` 是否指向末步。
+2. 再核对按钮启用条件是否与 `completed` 绑定。
+3. 检查 `trace_add` 是否会在 `load_example()` 设置变量时误触发多次清空。
+4. 最后检查长文本布局，优先用滚动而不是缩小字体。
+
+### 3.3 人工介入与 Vibe Debug
+
+| 现象 | 根因 | 人工修复 | 验证 |
+| --- | --- | --- | --- |
+| 第一步就出现结果 | 初稿在 `_render()` 中无条件显示 `conversion.result` | 用 `completed = self.index == total - 1` 门控 `_show_result()`；中途传入空值并禁用复制按钮 | 界面测试：第 1 步 `result.get() == ""`；末步为 `101101` |
+| 修改输入或进制后旧结果残留 | 变量变化只更新文本，未清空 `conversion` 与表格 | 用 `trace_add("write", self._on_input_changed)` 触发 `_clear()`；错误状态下也允许清理 | 切换源进制后 `conversion is None`、树为空 |
+| 点击“复制”可能复制旧值 | 仅靠 `result` 非空判断不够，按钮在未完成时仍可点 | 统一由 `_show_result()` 同步 `Entry` 与按钮 `state`，首步后禁用、末步后启用 | `copy_button.invoke()` 后剪贴板为 `101101` |
+| 输入错误时窗口残留旧步骤 | 校验异常分支没有清空视图 | `start()` 开头先 `_clear()`，捕获 `ValueError` 后只设置错误提示 | 输入 `102` 后表格为空、下一步禁用 |
+| 长算式被截断 | 固定列宽、详情区没有滚动 | 表格加横向滚动条；按字体测量动态调整算式列宽；详情 Text 加纵向滚动 | 32 个 `F` 的表达式可完整滚动查看 |
+| 小屏按钮被遮住 | 初始尺寸固定 | 根据 `winfo_screenwidth/height` 收缩初始窗口，`minsize(750,600)`，底部按钮区先打包固定 | 1060×748 与 750×600 手工检查 |
+
+另外两项人工细化：
+
+- **关闭表格行选择**：`selectmode="none"`、`takefocus=False`，防止用户误以为可以点击表格行修改步骤。
+- **表格高亮**：当前步骤使用 `TEAL_LIGHT` 标签，而不仅是文本说明，投屏时更容易定位。
+
+人工复跑结果：
+
+```text
+test_next_previous_copy_and_reset ... ok
+test_invalid_input_and_base_change_clear_stale_steps ... ok
+Ran 10 tests in 0.456s
+OK
+```
+
+**形成的文件**：`main.py` 的状态变量、`_clear()`、`_render()`、`copy_result()` 以及布局滚动配置；`test_converter.py` 的界面测试。
+
+---
+
+## 三次对话总结
+
+| # | 目标 | AI 的主要贡献 | 人工不能省略的工作 |
+| --- | --- | --- | --- |
+| 1 | 需求与架构 | 模块拆分、数据类、校验骨架 | 收敛范围、明确边界与错误规范、决定可测试性约束 |
+| 2 | 算法实现 | 位权与短除框架、循环结构建议 | 发现 0 输入缺陷、核对每轮变量、补足解释与长结果换行 |
+| 3 | 界面与调试 | 状态绑定、渲染与复制回调骨架 | 以测试反推门控条件、修复旧状态、处理真实窗口约束 |
+
+### 已识别并修正的 AI 常见偏差
+
+| 偏差 | 为什么不可直接采用 | 本项目处理 |
+| --- | --- | --- |
+| “支持任意 2–36 进制” | 超出课程要求，增加符号表与错误面 | 固定为 2/8/10/16 |
+| 用浮点权值计算 | 长整数会产生精度问题 | 只使用整数幂与 `divmod` |
+| `while remaining > 0` 处理短除 | 输入 0 时没有步骤 | 改为至少执行一次的循环 |
+| 未完成时也显示结果 | 违背“步骤演示”的核心目标 | 以 `completed` 门控结果与复制按钮 |
+| 允许负数/小数/前缀 | 输入规则和显示逻辑都需要额外设计 | 明确拒绝并给出错误位置 |
+| 认为 `int(s, base)` 可替代逐字符校验 | 会接受 `0x`、空白等非预期格式 | 自己实现白名单校验 |
+| 固定窗口尺寸 | 小屏可能看不到控制按钮 | 按屏幕尺寸收缩并设置最小尺寸 |
+
+### 复核命令
+
+```powershell
+python -m unittest -v
+```
+
+最终以 **10 项测试全部通过** 作为 AI 输出被采纳的前提；任何 AI 生成的改动都不能绕过测试直接进入 `main`。
